@@ -2,49 +2,14 @@
 # script that runs 
 # https://kubernetes.io/docs/setup/production-environment/container-runtime
 
+# changes March 14 2023: introduced $PLATFORM to have this work on amd64 as well as arm64
+
 # setting MYOS variable
 MYOS=$(hostnamectl | awk '/Operating/ { print $3 }')
 OSVERSION=$(hostnamectl | awk '/Operating/ { print $4 }')
-
-##### CentOS 7 config
-if [ $MYOS = "CentOS" ]
-then
-	echo setting up CentOS 7 with Docker 
-	yum install -y vim yum-utils device-mapper-persistent-data lvm2
-	yum-config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
-
-	# notice that only verified versions of Docker may be installed
-	# verify the documentation to check if a more recent version is available
-
-	yum install -y docker-ce
-	[ ! -d /etc/docker ] && mkdir /etc/docker
-
-	mkdir -p /etc/systemd/system/docker.service.d
-
-
-	cat > /etc/docker/daemon.json <<- EOF
-	{
-	  "exec-opts": ["native.cgroupdriver=systemd"],
-	  "log-driver": "json-file",
-	  "log-opts": {
-	    "max-size": "100m"
-	  },
-	  "storage-driver": "overlay2",
-	  "storage-opts": [
-	    "overlay2.override_kernel_check=true"
-	  ]
-	}
-	EOF
-
-
-	systemctl daemon-reload
-	systemctl restart docker
-	systemctl enable docker
-
-	systemctl disable --now firewalld
-fi
-
-echo printing MYOS $MYOS
+# beta: building in ARM support
+[ $(arch) = aarch64 ] && PLATFORM=arm64
+[ $(arch) = x86_64 ] && PLATFORM=amd64
 
 if [ $MYOS = "Ubuntu" ]
 then
@@ -68,7 +33,17 @@ then
 	sudo sysctl --system
 
 	# (Install containerd)
+
 	sudo apt-get update && sudo apt-get install -y containerd
+	# hopefully temporary bugfix as the containerd version provided in Ubu repo is tool old
+	# added Jan 26th 2023
+	# this needs to be updated when a recent enough containerd version will be in Ubuntu repos
+	sudo systemctl stop containerd
+	# cleanup old files from previous attempt if existing
+	[ -d bin ] && rm -rf bin
+	wget https://github.com/containerd/containerd/releases/download/v1.6.15/containerd-1.6.15-linux-${PLATFORM}.tar.gz 
+	tar xvf containerd-1.6.15-linux-${PLATFORM}.tar.gz
+	sudo mv bin/* /usr/bin/
 	# Configure containerd
 	sudo mkdir -p /etc/containerd
 	cat <<- TOML | sudo tee /etc/containerd/config.toml
@@ -88,3 +63,7 @@ version = 2
 	sudo systemctl restart containerd	
 fi
 
+sudo ln -s /etc/apparmor.d/runc /etc/apparmor.d/disable/
+sudo apparmor_parser -R /etc/apparmor.d/runc
+
+touch /tmp/container.txt
